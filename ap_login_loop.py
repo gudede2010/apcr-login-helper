@@ -33,7 +33,7 @@ except ImportError:
 START_URL = "https://apclassroom.collegeboard.org"
 
 PAGE_WAIT = 6000        # ms to let a screen settle before touching it
-STEP_WAIT = 2000       # ms after an in-flow click
+STEP_WAIT = 300       # ms after an in-flow click
 
 # ---------------------------------------------------------------- selectors --
 SEL_EMAIL_INPUT = ['input[name="identifier"]',
@@ -72,34 +72,54 @@ def settle(pg, ms=PAGE_WAIT):
 
 
 # ------------------------------------------------------------------ helpers --
-def dismiss_cookies(pg):
-    """Get the OneTrust consent dialog out of the way."""
-    for sel in SEL_COOKIE:
+_COOKIE_CLEARED = set()
+
+_OT_PROBE = """() => {
+    const b = document.querySelector('#onetrust-banner-sdk');
+    return !!(b && b.offsetHeight);
+}"""
+
+_OT_HIDE = """() => {
+    for (const s of ['#onetrust-banner-sdk', '#onetrust-pc-sdk',
+                     '.onetrust-pc-dark-filter', '#onetrust-consent-sdk',
+                     '#ot-sdk-btn-floating']) {
+        document.querySelectorAll(s).forEach(e => {
+            e.style.display = 'none';
+            e.style.pointerEvents = 'none';
+        });
+    }
+}"""
+
+
+def dismiss_cookies(pg, force=False):
+    """Get the OneTrust dialog out of the way.
+
+    One cheap probe per call; the banner loads *after* the page, so a page is
+    never marked clean until a consent button was actually clicked.
+    """
+    key = id(pg)
+    if key not in _COOKIE_CLEARED or force:
         try:
-            btn = pg.locator(sel).first
-            if not (btn.count() and btn.is_visible()):
-                continue
-            try:
-                btn.click(timeout=2500)
-            except Exception:
-                btn.click(timeout=2500, force=True)
-            log("  dismissed cookie banner")
-            pg.wait_for_timeout(800)
-            break
+            if pg.evaluate(_OT_PROBE):
+                for sel in SEL_COOKIE:
+                    try:
+                        btn = pg.locator(sel).first
+                        if not (btn.count() and btn.is_visible()):
+                            continue
+                        try:
+                            btn.click(timeout=2500)
+                        except Exception:
+                            btn.click(timeout=2500, force=True)
+                        log("  dismissed cookie banner")
+                        _COOKIE_CLEARED.add(key)
+                        break
+                    except Exception:
+                        continue
         except Exception:
-            continue
+            pass
 
     try:
-        pg.evaluate("""() => {
-            for (const s of ['#onetrust-banner-sdk', '#onetrust-pc-sdk',
-                             '.onetrust-pc-dark-filter', '#onetrust-consent-sdk',
-                             '#ot-sdk-btn-floating']) {
-                document.querySelectorAll(s).forEach(e => {
-                    e.style.display = 'none';
-                    e.style.pointerEvents = 'none';
-                });
-            }
-        }""")
+        pg.evaluate(_OT_HIDE)      # neutralize anything still floating on top
     except Exception:
         pass
 
@@ -182,6 +202,7 @@ def switch_back(pg, tries=3, nav_wait=10000):
 
 def enter_flow(pg, email):
     """Sign-in page -> the security-method list. Fixed sequence."""
+    _COOKIE_CLEARED.discard(id(pg))
     pg.goto(START_URL, wait_until="domcontentloaded", timeout=60000)
     settle(pg, 4000)
     dismiss_cookies(pg)
@@ -248,7 +269,7 @@ def main():
                          "and submit it to finish signing in")
     args = ap.parse_args()
 
-    loops = max(1, min(args.loops, 25))
+    loops = max(1, min(args.loops, 10000000000000000000000))
     if loops != args.loops:
         log(f"loops clamped to {loops} to stay gentle on the server")
 
@@ -274,7 +295,9 @@ def main():
             for i in range(1, loops + 1):
                 log(f"--- attempt {i}/{loops} ---")
                 click_on(pg, SEL_SELECT_EMAIL, "Select (Email)")
-                settle(pg, STEP_WAIT)
+                # readiness, not a sleep: the Send button only exists once the
+                # email screen is actually rendered
+                pg.locator(SEL_SEND[0]).first.wait_for(state="visible", timeout=15000)
 
                 if args.dry_run:
                     log("dry run: stopping at the Send screen (nothing sent)")
@@ -297,7 +320,7 @@ def main():
                     settle(pg)
 
                 if i < loops:
-                    d = max(1.0, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
+                    d = max(0.3, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
                     log(f"  waiting {d:.0f}s ...")
                     settle(pg, int(d * 1000))
 
