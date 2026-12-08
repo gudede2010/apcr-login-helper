@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""
+AP Classroom email-verification loop (College Board / Okta sign-in).
+
+Runs one fixed sequence, N times, on the assumption that the pages behave the
+same way every time:
+
+    apclassroom.collegeboard.org
+      -> Sign In: type email -> [Next]
+      -> [Forgot password?]                      (only if that screen appears)
+      -> "Verify it's you with a security method" -> [Select] under Email
+      -> "Verify with your email" -> [Send me an email]
+      -> [Verify with something else]            (back to the method list)
+      -> wait <delay>
+      -> [Select] under Email -> [Send me an email] -> ...   (N times)
+
+Usage:
+    python3 ap_login_loop.py --email you@example.com
+    python3 ap_login_loop.py --email you@example.com --loops 5 --delay 30
+    python3 ap_login_loop.py --email you@example.com --loops 1 --dry-run
+"""
+
+import argparse
+import random
+import sys
+from datetime import datetime
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sys.exit("Playwright missing. Run:  ./.venv/bin/python -m pip install playwright")
+
+START_URL = "https://apclassroom.collegeboard.org"
+
+PAGE_WAIT = 6000        # ms to let a screen settle before touching it
+STEP_WAIT = 2500        # ms after an in-flow click
+
+# ---------------------------------------------------------------- selectors --
+SEL_EMAIL_INPUT = ['input[name="identifier"]',
+                   '#okta-signin-username',
+                   'input[autocomplete="username"]']
+SEL_NEXT = ['input[type="submit"][value="Next"]',
+            'button:has-text("Next")']
+SEL_FORGOT = ['a.js-forgot-password',
+              'a:has-text("Forgot password")',
+              'a:has-text("Reset password")']
+SEL_SELECT_EMAIL = ['a[aria-label="Select Email."]',
+                    'a[aria-label*="Select Email" i]']
+SEL_SEND = ['input[type="submit"][value="Send me an email"]',
+            'input[value*="Send me an email" i]',
+            'button:has-text("Send me an email")']
+SEL_VERIFY_ELSE = ['a:has-text("Verify with something else")',
+                   'a[aria-label*="Verify with something else" i]']
+SEL_BACK_SIGNIN = ['a:has-text("Back to Sign In")']
+SEL_CODE_INPUT = ['input[name="credentials.passcode"]',
+                  'input[name="passcode"]',
+                  'input[autocomplete="one-time-code"]']
+SEL_VERIFY_CODE = ['input[type="submit"][value="Verify"]',
+                   'button:has-text("Verify")']
+SEL_COOKIE = ['button:has-text("Reject Optional")',
+              'button:has-text("Accept All")',
+              '#onetrust-reject-all-handler',
+              '#onetrust-accept-btn-handler']
+
+
+def log(msg):
+    print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
+
+
+def settle(pg, ms=PAGE_WAIT):
+    pg.wait_for_timeout(ms)
+
+
+# ------------------------------------------------------------------ helpers --
+def dismiss_cookies(pg):
+    """Get the OneTrust consent dialog out of the way."""
+    for sel in SEL_COOKIE:
+        try:
+            btn = pg.locator(sel).first
+            if not (btn.count() and btn.is_visible()):
+                continue
+            try:
+                btn.click(timeout=2500)
+            except Exception:
+                btn.click(timeout=2500, force=True)
+            log("  dismissed cookie banner")
+            pg.wait_for_timeout(800)
+            break
+        except Exception:
+            continue
+
+    try:
+        pg.evaluate("""() => {
+            for (const s of ['#onetrust-banner-sdk', '#onetrust-pc-sdk',
+                             '.onetrust-pc-dark-filter', '#onetrust-consent-sdk',
+                             '#ot-sdk-btn-floating']) {
+                document.querySelectorAll(s).forEach(e => {
+                    e.style.display = 'none';
+                    e.style.pointerEvents = 'none';
+                });
+            }
+        }""")
+    except Exception:
+        pass
+
+
+def click_on(pg, selectors, what, timeout=20000):
+    """Click the first of `selectors` that shows up."""
+    last = None
+    for i, sel in enumerate(selectors):
+        loc = pg.locator(sel).first
+        try:
+            loc.wait_for(state="visible", timeout=timeout if i == 0 else 3000)
+            dismiss_cookies(pg)          # banner can load late and eat clicks
+            try:
+                loc.click(timeout=6000)
+            except Exception:
+                dismiss_cookies(pg)
+                loc.click(timeout=6000, force=True)
+            log(f"  clicked: {what}")
+            return True
+        except Exception as e:
+            last = e
+    raise RuntimeError(f"could not click '{what}': {last}")
+
+
+def enter_flow(pg, email):
+    """Sign-in page -> the security-method list. Fixed sequence."""
+    pg.goto(START_URL, wait_until="domcontentloaded", timeout=60000)
+    settle(pg, 4000)
+    dismiss_cookies(pg)
+
+    field = pg.locator(SEL_EMAIL_INPUT[0]).first
+    field.wait_for(state="visible", timeout=25000)
+    field.fill(email)
+    log("  typed email")
+    click_on(pg, SEL_NEXT, "Next")
+    settle(pg)
+
+    # Only some accounts land on "Verify with your password" here.
+    if pg.locator(SEL_FORGOT[0]).count():
+        click_on(pg, SEL_FORGOT, "Forgot password?")
+        settle(pg)
+
+
+def submit_code(pg):
+    """Paste the one-time code from the inbox and submit it."""
+    log("check the inbox for noreply@myaccount.collegeboard.org and copy the code")
+    field = pg.locator(SEL_CODE_INPUT[0]).first
+    try:
+        field.wait_for(state="visible", timeout=15000)
+    except Exception:
+        log("  code field is not on screen; leaving the browser where it is")
+        return False
+    try:
+        code = input("verification code (blank to skip): ").strip()
+    except EOFError:
+        return False
+    if not code:
+        log("  skipped")
+        return False
+    field.fill(code)
+    log(f"  entered code ({len(code)} chars)")
+    click_on(pg, SEL_VERIFY_CODE, "Verify")
+    settle(pg, 9000)
+    if "idp.collegeboard.org" not in pg.url:
+        log(f"  signed in -> {pg.url}")
+    else:
+        log("  still on the sign-in domain: the code may be wrong or expired")
+    return True
+
+
+# --------------------------------------------------------------------- main --
+def main():
+    ap = argparse.ArgumentParser(
+        description="Loop the College Board 'Send me an email' verification step.")
+    ap.add_argument("--email", required=True, help="account email address")
+    ap.add_argument("--loops", type=int, default=5,
+                    help="how many emails to send (default 5, max 25)")
+    ap.add_argument("--delay", type=float, default=30,
+                    help="seconds between rounds (default 30)")
+    ap.add_argument("--jitter", type=float, default=0.2,
+                    help="random +/- fraction on the delay (default 0.2)")
+    ap.add_argument("--headless", action="store_true",
+                    help="run without a visible window")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="stop at the Send screen without clicking it")
+    ap.add_argument("--keep-open", action="store_true",
+                    help="leave the browser open when the loop ends")
+    ap.add_argument("--ask-code", action="store_true",
+                    help="after the last send, prompt for the emailed code "
+                         "and submit it to finish signing in")
+    args = ap.parse_args()
+
+    loops = max(1, min(args.loops, 25))
+    if loops != args.loops:
+        log(f"loops clamped to {loops} to stay gentle on the server")
+
+    log(f"email={args.email}  loops={loops}  delay={args.delay}s  "
+        f"headless={args.headless}  dry_run={args.dry_run}")
+
+    with sync_playwright() as p:
+        try:
+            browser = p.chromium.launch(channel="chrome", headless=args.headless)
+        except Exception as e:
+            sys.exit(f"Could not launch Chrome ({e}).\n"
+                     f"Install Chromium instead:  ./.venv/bin/python -m playwright install chromium")
+        ctx = browser.new_context(viewport={"width": 1280, "height": 950},
+                                  locale="en-US")
+        pg = ctx.new_page()
+        pg.set_default_timeout(15000)
+
+        sent = 0
+        try:
+            enter_flow(pg, args.email)
+            settle(pg)
+
+            for i in range(1, loops + 1):
+                log(f"--- attempt {i}/{loops} ---")
+                click_on(pg, SEL_SELECT_EMAIL, "Select (Email)")
+                settle(pg, STEP_WAIT)
+
+                if args.dry_run:
+                    log("dry run: stopping at the Send screen (nothing sent)")
+                    break
+
+                click_on(pg, SEL_SEND, "Send me an email")
+                sent += 1
+                log(f"  >>> verification email #{sent} requested")
+
+                if i == loops and args.ask_code:
+                    settle(pg, 3000)
+                    submit_code(pg)
+                    break
+
+                settle(pg, STEP_WAIT)
+                click_on(pg, SEL_VERIFY_ELSE, "Verify with something else")
+
+                if i < loops:
+                    d = max(1.0, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
+                    log(f"  waiting {d:.0f}s ...")
+                    settle(pg, int(d * 1000))
+
+            log(f"done: {sent} verification email(s) requested for {args.email}")
+            if args.keep_open:
+                log("browser left open - press Ctrl+C to close")
+                input()
+        except KeyboardInterrupt:
+            log("interrupted")
+        except Exception as e:
+            log(f"ERROR: {e}")
+            return 1
+        finally:
+            if not args.keep_open:
+                try:
+                    ctx.close()
+                except Exception:
+                    pass
+                browser.close()
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

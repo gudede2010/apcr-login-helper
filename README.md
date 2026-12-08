@@ -1,0 +1,117 @@
+# AP Classroom email-verification loop
+
+Automates the College Board / Okta sign-in flow on
+`apclassroom.collegeboard.org` and clicks **Send me an email** N times, with a
+configurable delay between rounds.
+
+## The flow it walks
+
+Setup, done once (this part tolerates the two possible entry screens):
+
+```
+apclassroom.collegeboard.org
+  -> Sign In: type email -> [Next]
+  -> "Verify it's you with a security method"   (or "Verify with your password" -> [Forgot password?])
+      (the script only clicks Forgot password? if that screen is actually shown)
+  -> [Select] under Email
+```
+
+Then a fixed loop, repeated N times, with no inspection between rounds:
+
+```
+  -> [Send me an email]
+  -> [Verify with something else]        <- back to the method list
+  -> wait <delay>
+  -> [Select] under Email
+  -> [Send me an email]
+  -> [Verify with something else]
+  -> wait <delay>
+  ...
+```
+
+The code-entry screen ("We sent you a verification email...") is a **one-time
+code** field, and the email comes from `noreply@myaccount.collegeboard.org`.
+Each send issues a fresh code, so after the loop read the newest email — or let
+the script do it with `--ask-code`.
+
+## Setup
+
+The venv is already built in `.venv/` (Python 3.13 + Playwright 1.65.3). To use it:
+
+```bash
+cd "~/Desktop/code/Random Stuff/apclassroom-auto"
+source .venv/bin/activate      # then plain `python` is the venv one
+```
+
+Or skip activating and call the interpreter directly: `.venv/bin/python`.
+
+To rebuild it from scratch:
+
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install playwright
+```
+
+It drives your installed Google Chrome (`channel="chrome"`), so no browser
+download is needed. If Chrome is missing: `./.venv/bin/python -m playwright install chromium`.
+
+## Usage
+
+```bash
+# 5 sends, 30s apart (defaults)
+./.venv/bin/python ap_login_loop.py --email you@example.com
+
+# custom loop count and delay
+./.venv/bin/python ap_login_loop.py --email you@example.com --loops 4 --delay 45
+
+# watch it happen in a visible window (recommended the first time)
+./.venv/bin/python ap_login_loop.py --email you@example.com --loops 3 --delay 40
+
+# send, then paste the code from your inbox to finish signing in
+./.venv/bin/python ap_login_loop.py --email you@example.com --loops 3 --delay 40 --ask-code
+
+# walk to the Send button without emailing anything
+./.venv/bin/python ap_login_loop.py --email you@example.com --dry-run
+```
+
+| flag | default | meaning |
+|---|---|---|
+| `--email` | required | account email |
+| `--loops` | 5 | how many emails to request (capped at 25) |
+| `--delay` | 30 | seconds between rounds |
+| `--jitter` | 0.2 | random ±20% on the delay so pacing isn't robotic |
+| `--headless` | off | run without a visible window |
+| `--dry-run` | off | stop at the Send screen, send nothing |
+| `--ask-code` | off | after the last send, prompt for the code and submit it |
+| `--keep-open` | off | leave the browser open at the end |
+
+## How it's built
+
+Two phases, deliberately different in style:
+
+- **Setup** (sign in → method list) reads the page a little: it waits for the
+  email field, and it clicks `Forgot password?` only when that link exists, so
+  the same script works for accounts that land on "Verify with your password"
+  and for accounts that go straight to "Verify it's you with a security method".
+- **The loop** is a flat sequence of clicks with fixed waits — `Select (Email)`
+  → `Send me an email` → `Verify with something else` → sleep. Nothing is
+  inspected between rounds; it assumes the pages behave predictably once the
+  flow is running.
+
+No screenshots are written. The only page-state handling left is the OneTrust
+cookie banner, which loads late and otherwise swallows clicks (it is clicked
+away / hidden before each click).
+
+## Notes
+
+- This is a UI automation of your own account's normal flow — it doesn't bypass
+  anything. Access still requires a code delivered to your inbox.
+- Keep `--loops` modest. Each round is a genuine email from College Board's
+  servers; spammy pacing can trip their rate limits or mail throttling, which
+  is exactly what the delay is for. The flow also has a resend cooldown that the
+  script waits out automatically (`wait_send_enabled`).
+- The codes are usually short-lived. Read the latest email; older codes may be
+  invalidated by the newer send.
+- Requires the `.venv` (Playwright installed inside it) and a GUI session for the
+  headed mode; `--headless` works over SSH.
