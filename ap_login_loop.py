@@ -33,7 +33,7 @@ except ImportError:
 START_URL = "https://apclassroom.collegeboard.org"
 
 PAGE_WAIT = 6000        # ms to let a screen settle before touching it
-STEP_WAIT = 2500        # ms after an in-flow click
+STEP_WAIT = 2000       # ms after an in-flow click
 
 # ---------------------------------------------------------------- selectors --
 SEL_EMAIL_INPUT = ['input[name="identifier"]',
@@ -122,6 +122,62 @@ def click_on(pg, selectors, what, timeout=20000):
         except Exception as e:
             last = e
     raise RuntimeError(f"could not click '{what}': {last}")
+
+
+def js_click(loc):
+    """Click through the DOM: bypasses hit-testing, so overlays can't eat it."""
+    loc.evaluate("e => e.click()")
+
+
+def wait_code_screen(pg, timeout=25000):
+    """After a send the page swaps to the code-entry form; that swap is the
+    sync point. Waiting for it prevents clicking a stale 'something else'."""
+    try:
+        pg.locator(SEL_CODE_INPUT[0]).first.wait_for(state="visible", timeout=timeout)
+        return True
+    except Exception:
+        return False
+
+
+def switch_back(pg, tries=3, nav_wait=10000):
+    """Click 'Verify with something else' until the method list really appears.
+
+    Okta's link is an <a href="#"> with a JS handler, and a click can be lost
+    to (a) the page still swapping in the code form or (b) an overlay sitting
+    on top of it. So: click, wait for the method list, and fall back to a DOM
+    click, which fires the handler regardless of what covers the element.
+    """
+    for attempt in range(1, tries + 1):
+        loc = pg.locator(SEL_VERIFY_ELSE[0]).first
+        try:
+            loc.wait_for(state="visible", timeout=8000)
+        except Exception:
+            log("  'something else' link is gone")
+            return False
+
+        dismiss_cookies(pg)
+        try:
+            loc.click(timeout=5000)
+        except Exception:
+            # covered or detached: DOM click goes straight to the handler
+            try:
+                js_click(loc)
+            except Exception:
+                pass
+
+        try:
+            pg.locator(SEL_SELECT_EMAIL[0]).first.wait_for(state="visible",
+                                                            timeout=nav_wait)
+            log("  back at the method list")
+            return True
+        except Exception:
+            log(f"  click {attempt}/{tries} did not navigate; retrying via DOM")
+            try:
+                js_click(loc)
+            except Exception:
+                pass
+            settle(pg, 1500)
+    return False
 
 
 def enter_flow(pg, email):
@@ -228,13 +284,17 @@ def main():
                 sent += 1
                 log(f"  >>> verification email #{sent} requested")
 
+                if not wait_code_screen(pg):   # sync on the code form appearing
+                    log("  !! code form never appeared - the send may not have registered")
+
                 if i == loops and args.ask_code:
-                    settle(pg, 3000)
                     submit_code(pg)
                     break
 
-                settle(pg, STEP_WAIT)
-                click_on(pg, SEL_VERIFY_ELSE, "Verify with something else")
+                if not switch_back(pg):
+                    log("  could not return to the method list; re-entering the flow")
+                    enter_flow(pg, args.email)
+                    settle(pg)
 
                 if i < loops:
                     d = max(1.0, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
