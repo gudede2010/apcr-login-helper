@@ -127,6 +127,57 @@ def dismiss_cookies(pg, force=False):
         pass
 
 
+def freeze_layout(pg):
+    """Stop transitions/animations so an element can't move between the
+    bounding-box read and the mouse event (the 'Too many attempts' alert is
+    injected above the buttons and animates them downward)."""
+    try:
+        pg.add_style_tag(content="""
+            * { transition: none !important; animation: none !important;
+                scroll-behavior: auto !important; }
+        """)
+    except Exception:
+        pass
+
+
+def _click_element(loc, what, timeout=6000):
+    """Click the element, compensating for a shifted layout.
+
+    Okta injects the attempt banner above the method buttons, which pushes them
+    down; a click computed against the pre-shift box lands in empty space. So:
+    centre first, then a little lower inside the element, then the DOM node.
+    """
+    try:
+        loc.click(timeout=timeout)
+        log(f"  clicked: {what}")
+        return True
+    except Exception as e:
+        first = e
+
+    for dy in (6, 14, 22, -8):          # nudge down inside the element box
+        try:
+            box = loc.bounding_box()
+            if not box:
+                continue
+            y = box["height"] / 2 + dy
+            if not (1 < y < box["height"] - 1):
+                continue
+            loc.click(position={"x": box["width"] / 2, "y": y}, timeout=timeout)
+            log(f"  clicked: {what} (offset {dy:+d}px)")
+            return True
+        except Exception:
+            continue
+
+    try:                                 # last resort: fire the JS handler
+        loc.evaluate("e => e.click()")
+        log(f"  clicked: {what} (DOM)")
+        return True
+    except Exception:
+        pass
+
+    raise first
+
+
 def click_on(pg, selectors, what, timeout=20000):
     """Click the first of `selectors` that shows up."""
     last = None
@@ -135,13 +186,13 @@ def click_on(pg, selectors, what, timeout=20000):
         try:
             loc.wait_for(state="visible", timeout=timeout if i == 0 else 3000)
             dismiss_cookies(pg)          # banner can load late and eat clicks
+            freeze_layout(pg)            # ...and shift the layout under the cursor
             try:
-                loc.click(timeout=6000)
+                return _click_element(loc, what)
             except Exception:
-                dismiss_cookies(pg)
-                loc.click(timeout=6000, force=True)
-            log(f"  clicked: {what}")
-            return True
+                dismiss_cookies(pg, force=True)
+                freeze_layout(pg)
+                return _click_element(loc, what)
         except Exception as e:
             last = e
     raise RuntimeError(f"could not click '{what}': {last}")
@@ -329,17 +380,21 @@ def main():
             enter_flow(pg, args.email)
             settle(pg)
 
+            throttled = 0
             for i in range(1, loops + 1):
                 log(f"--- attempt {i}/{loops} ---")
                 click_on(pg, SEL_SELECT_EMAIL, "Select (Email)")
 
                 reason = alert_text(pg)
                 if is_throttled(reason):
-                    log(f"  !! College Board is refusing this account: {reason}")
-                    log("  stopping now - more clicks only extend the lockout")
-                    error_shot(pg, "throttled")
-                    return 2
-                if reason:
+                    throttled += 1
+                    log(f"  !! attempt banner ({throttled}x): {reason}")
+                    if throttled == 1:
+                        error_shot(pg, "throttled")
+                    if throttled >= 3:
+                        log("  3 rounds refused in a row - stopping before the lockout lengthens")
+                        return 2
+                elif reason:
                     log(f"  page reports: {reason}")
 
                 # readiness, not a sleep: the Send button only exists once the
@@ -357,12 +412,16 @@ def main():
                 if not wait_code_screen(pg):   # sync on the code form appearing
                     reason = alert_text(pg)
                     if is_throttled(reason):
-                        log(f"  !! blocked by College Board: {reason}")
-                        log("  stopping now - more clicks only extend the lockout")
-                        error_shot(pg, "throttled")
-                        return 2
-                    log(f"  !! code form never appeared - send may not have registered"
-                        f"{f' ({reason})' if reason else ''}")
+                        throttled += 1
+                        log(f"  !! send refused by the banner ({throttled}x): {reason}")
+                        if throttled == 1:
+                            error_shot(pg, "throttled")
+                        if throttled >= 3:
+                            log("  3 rounds refused in a row - stopping before the lockout lengthens")
+                            return 2
+                    else:
+                        log(f"  !! code form never appeared - send may not have registered"
+                            f"{f' ({reason})' if reason else ''}")
 
                 if i == loops and args.ask_code:
                     submit_code(pg)

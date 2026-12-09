@@ -116,10 +116,12 @@ away / hidden before each click).
   script waits out automatically (`wait_send_enabled`).
 - The codes are usually short-lived. Read the latest email; older codes may be
   invalidated by the newer send.
-- If College Board answers with **"Too many attempts. Try again later."** the
-  account is in an Okta lockout. The script detects that banner, saves a
-  screenshot and exits with code **2** instead of clicking on — extra clicks
-  during a lockout only lengthen it. Wait it out (usually 5–15 minutes, longer
-  after repeated trips) before running again.
+- If College Board shows **"Too many attempts. Try again later."** the attempt
+  banner gets injected above the method buttons and pushes them down. Clicks
+  compensate: layout transitions are frozen before each click, and a failed
+  click is retried at a lower point inside the same element (+6/+14/+22 px)
+  before falling back to a DOM click. The run continues through the banner and
+  only stops (exit **2**) after 3 rounds refused in a row — the first sighting
+  is screenshotted as `errors/<ts>-throttled.png`.
 - Requires the `.venv` (Playwright installed inside it) and a GUI session for the
   headed mode; `--headless` works over SSH.
