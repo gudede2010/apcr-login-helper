@@ -57,8 +57,10 @@ SEL_BACK_SIGNIN = ['a:has-text("Back to Sign In")']
 SEL_CODE_INPUT = ['input[name="credentials.passcode"]',
                   'input[name="passcode"]',
                   'input[autocomplete="one-time-code"]']
-SEL_CODE_LINK = ['a:has-text("Enter a verification code instead")',
-                 'a[data-se="enterCode"]']
+SEL_CODE_LINK = ['button.enter-auth-code-instead-link',
+                 'button:has-text("Enter a verification code instead")',
+                 'a:has-text("Enter a verification code instead")',
+                 '[data-se="enterCode"]']
 SEL_VERIFY_CODE = ['input[type="submit"][value="Verify"]',
                    'button:has-text("Verify")']
 SEL_ALERT = ['[role="alert"]', '.o-form-error-container', '.infobox-error']
@@ -294,7 +296,7 @@ def wait_code_screen(pg, timeout=25000, style="auto"):
         open_code_field(pg)
     elif style == "auto":
         try:
-            field.wait_for(state="visible", timeout=4000)
+            field.wait_for(state="visible", timeout=2500)
             return True
         except Exception:
             pass
