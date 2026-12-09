@@ -264,10 +264,22 @@ def js_click(loc):
 
 
 def open_code_field(pg):
-    """Link-style page: the code input only exists after this click."""
-    loc = pg.locator(SEL_CODE_LINK[0]).first
+    """Link-style page: the code input only exists after this click.
+
+    The control is a <button class="enter-auth-code-instead-link">; older
+    variants use an anchor, so walk the whole selector list.
+    """
+    loc = None
+    for sel in SEL_CODE_LINK:
+        cand = pg.locator(sel).first
+        try:
+            if cand.count() and cand.is_visible():
+                loc = cand
+                break
+        except Exception:
+            continue
     try:
-        if not (loc.count() and loc.is_visible()):
+        if loc is None:
             return False
         try:
             _kb_activate(loc)

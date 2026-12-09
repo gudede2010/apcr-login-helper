@@ -142,3 +142,38 @@ away / hidden before each click).
   `errors/<ts>-throttled.png`.
 - Requires the `.venv` (Playwright installed inside it) and a GUI session for the
   headed mode; `--headless` works over SSH.
+
+## Two ways to run it
+
+| | browser (`ap_login_loop.py`) | direct HTTP (`direct_send.py`) |
+|---|---|---|
+| rounds/min | ~25 | ~120 |
+| per round | ~1.3 s + delay | ~0.45 s + delay |
+| needs Chrome | yes | no |
+| code field / `--ask-code` | yes | no (send only) |
+
+### `direct_send.py` — no browser at all
+
+The widget is an Okta hosted login, so the whole flow is five JSON calls to
+`prod.idp.collegeboard.org` (port 443, nothing special):
+
+```
+GET  https://account.collegeboard.org/login/login
+POST https://mslogin.collegeboard.org/login/auth/url   {"signOnPolicy":"DEFAULT"}  -> authUrl
+GET  <authUrl>                                          -> HTML holding "stateToken":"..."
+POST /idp/idx/introspect   {"stateToken": ...}          -> stateHandle
+POST /idp/idx/identify     {"identifier": ..., "stateHandle": ...}
+POST /idp/idx/challenge    {"authenticator":{"id": ...}, "stateHandle": ...}                  (Select)
+POST /idp/idx/challenge    {"authenticator":{"id": ..., "methodType":"email"}, ...}           (Send)
+```
+
+Two things that make it work and are easy to get wrong:
+
+- the `stateToken` in the HTML is JS-escaped (`\x3D`, `\u003d`); send it raw
+  and Okta replies `401 The session has expired` — it must be unescaped first.
+- the `challenge` step returns the **same** `stateHandle`, so every resend after
+  the first is just that one POST repeated.
+
+```bash
+./.venv/bin/python direct_send.py --email you@example.com --loops 5 --delay 30
+```
