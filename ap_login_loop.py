@@ -57,6 +57,8 @@ SEL_BACK_SIGNIN = ['a:has-text("Back to Sign In")']
 SEL_CODE_INPUT = ['input[name="credentials.passcode"]',
                   'input[name="passcode"]',
                   'input[autocomplete="one-time-code"]']
+SEL_CODE_LINK = ['a:has-text("Enter a verification code instead")',
+                 'a[data-se="enterCode"]']
 SEL_VERIFY_CODE = ['input[type="submit"][value="Verify"]',
                    'button:has-text("Verify")']
 SEL_ALERT = ['[role="alert"]', '.o-form-error-container', '.infobox-error']
@@ -259,11 +261,48 @@ def js_click(loc):
     loc.evaluate("e => e.click()")
 
 
-def wait_code_screen(pg, timeout=25000):
-    """After a send the page swaps to the code-entry form; that swap is the
-    sync point. Waiting for it prevents clicking a stale 'something else'."""
+def open_code_field(pg):
+    """Link-style page: the code input only exists after this click."""
+    loc = pg.locator(SEL_CODE_LINK[0]).first
     try:
-        pg.locator(SEL_CODE_INPUT[0]).first.wait_for(state="visible", timeout=timeout)
+        if not (loc.count() and loc.is_visible()):
+            return False
+        try:
+            _kb_activate(loc)
+        except Exception:
+            loc.click(timeout=5000)
+        log("  link-style page: clicked 'Enter a verification code instead'")
+        return True
+    except Exception:
+        return False
+
+
+def wait_code_screen(pg, timeout=25000, style="auto"):
+    """Wait for the code-entry form after a send.
+
+    Accounts differ: some land straight on the input, others on a page that
+    only says "click the verification link in your email or click the link
+    below" — there the input appears after 'Enter a verification code instead'.
+
+    style: auto  - try the input, then the link if needed (default)
+           field - classic page, input is already there
+           link  - click the link first, then wait for the input
+    """
+    field = pg.locator(SEL_CODE_INPUT[0]).first
+
+    if style == "link":
+        open_code_field(pg)
+    elif style == "auto":
+        try:
+            field.wait_for(state="visible", timeout=4000)
+            return True
+        except Exception:
+            pass
+        if not open_code_field(pg):
+            pass
+
+    try:
+        field.wait_for(state="visible", timeout=timeout)
         return True
     except Exception:
         return False
@@ -335,10 +374,14 @@ def submit_code(pg):
     log("check the inbox for noreply@myaccount.collegeboard.org and copy the code")
     field = pg.locator(SEL_CODE_INPUT[0]).first
     try:
-        field.wait_for(state="visible", timeout=15000)
+        field.wait_for(state="visible", timeout=8000)
     except Exception:
-        log("  code field is not on screen; leaving the browser where it is")
-        return False
+        open_code_field(pg)          # link-style page
+        try:
+            field.wait_for(state="visible", timeout=10000)
+        except Exception:
+            log("  code field is not on screen; leaving the browser where it is")
+            return False
     try:
         code = input("verification code (blank to skip): ").strip()
     except EOFError:
@@ -374,6 +417,10 @@ def main():
                     help="stop at the Send screen without clicking it")
     ap.add_argument("--keep-open", action="store_true",
                     help="leave the browser open when the loop ends")
+    ap.add_argument("--code-page", choices=["auto", "field", "link"], default="auto",
+                    help="after-send page: auto-detects the code input, "
+                         "'field' expects the input directly, 'link' clicks "
+                         "'Enter a verification code instead' first")
     ap.add_argument("--ask-code", action="store_true",
                     help="after the last send, prompt for the emailed code "
                          "and submit it to finish signing in")
@@ -431,7 +478,7 @@ def main():
                 sent += 1
                 log(f"  >>> verification email #{sent} requested")
 
-                if not wait_code_screen(pg):   # sync on the code form appearing
+                if not wait_code_screen(pg, style=args.code_page):   # sync on the code form appearing
                     reason = alert_text(pg)
                     if is_throttled(reason):
                         throttled += 1

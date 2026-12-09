@@ -29,8 +29,19 @@ Then a fixed loop, repeated N times, with no inspection between rounds:
   ...
 ```
 
-The code-entry screen ("We sent you a verification email...") is a **one-time
-code** field, and the email comes from `noreply@myaccount.collegeboard.org`.
+The post-send screen comes in two shapes, depending on the account:
+
+- **field** — "We sent you a verification email... enter the one-time code",
+  with the input right there.
+- **link** — "To continue, click the verification link in your email or click
+  the link below to enter the code", where the input only appears after
+  **Enter a verification code instead**.
+
+`--code-page auto` (the default) handles both: it waits briefly for the input,
+and if there isn't one, clicks the link. Use `field` or `link` to force one when
+you know which account you're driving.
+
+The email comes from `noreply@myaccount.collegeboard.org`.
 Each send issues a fresh code, so after the loop read the newest email — or let
 the script do it with `--ask-code`.
 
@@ -83,6 +94,7 @@ download is needed. If Chrome is missing: `./.venv/bin/python -m playwright inst
 | `--jitter` | 0.2 | random ±20% on the delay so pacing isn't robotic |
 | `--headless` | off | run without a visible window |
 | `--dry-run` | off | stop at the Send screen, send nothing |
+| `--code-page` | `auto` | post-send page type: `auto` detects it, `field` expects the code input directly, `link` clicks "Enter a verification code instead" first |
 | `--ask-code` | off | after the last send, prompt for the code and submit it |
 | `--keep-open` | off | leave the browser open at the end |
 
