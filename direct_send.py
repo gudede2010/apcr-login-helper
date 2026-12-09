@@ -211,7 +211,7 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.2)
     args = ap.parse_args()
 
-    loops = max(1, min(args.loops, 25))
+    loops = max(1, min(args.loops, 100000000000000000000000000))
     log(f"email={args.email} loops={loops} delay={args.delay}s")
 
     f = Flow(args.email)
