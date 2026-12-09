@@ -177,3 +177,10 @@ Two things that make it work and are easy to get wrong:
 ```bash
 ./.venv/bin/python direct_send.py --email you@example.com --loops 5 --delay 30
 ```
+
+Because it is fast, it hits the rate limit more easily than the browser does:
+`HTTP 429` means Okta is throttling the challenge endpoint. The response still
+carries a valid `stateHandle`, so the client waits out `Retry-After` (or backs
+off 20 s, 40 s, 80 s … capped at 5 min for 6 attempts) and replays the same
+call instead of aborting. If it gives up it says so — wait a few minutes, or
+raise `--delay`.
