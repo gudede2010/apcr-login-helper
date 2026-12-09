@@ -32,6 +32,8 @@ IDP = "https://prod.idp.collegeboard.org"
 AUTHZ_ID = "aus3koy55cz6p83gt5d7"          # AP Classroom / account.collegeboard.org
 CLIENT_ID = "0oa3koxakyZGbffcq5d7"
 
+RATE_LIMIT_BASE = 20          # seconds; doubles per retry when no Retry-After
+
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
@@ -60,22 +62,60 @@ class Flow:
         self.authenticator_id = None
 
     # -- plumbing ---------------------------------------------------------
-    def _post(self, path, payload):
-        r = self.s.post(
-            f"{IDP}/idp/idx/{path}",
-            json=payload,
-            headers={
-                "accept": "application/json; okta-version=1.0.0",
-                "content-type": "application/json",
-                "x-okta-user-agent-extended":
-                    "okta-auth-js/7.14.4 okta-signin-widget-7.46.3 okta-hosted",
-                "referer": f"{IDP}/oauth2/{AUTHZ_ID}/v1/authorize",
-            },
-            timeout=30,
-        )
-        if r.status_code != 200:
+    def _post(self, path, payload, retries=6):
+        """POST an IDX step, absorbing 429 rate limits.
+
+        A 429 still carries a usable stateHandle, so the session survives:
+        wait out Retry-After (or back off) and replay the same body.
+        """
+        for attempt in range(1, retries + 1):
+            r = self.s.post(
+                f"{IDP}/idp/idx/{path}",
+                json=payload,
+                headers={
+                    "accept": "application/json; okta-version=1.0.0",
+                    "content-type": "application/json",
+                    "x-okta-user-agent-extended":
+                        "okta-auth-js/7.14.4 okta-signin-widget/7.46.3 okta-hosted",
+                    "referer": f"{IDP}/oauth2/{AUTHZ_ID}/v1/authorize",
+                },
+                timeout=30,
+            )
+            if r.status_code == 200:
+                return r.json()
+
+            if r.status_code == 429:
+                wait = self._retry_after(r.headers)
+                if wait is None:
+                    wait = min(RATE_LIMIT_BASE * (2 ** (attempt - 1)), 300)
+                log(f"  429 rate limited on {path}; waiting {wait:.0f}s "
+                    f"(attempt {attempt}/{retries})")
+                if attempt == retries:
+                    raise RuntimeError(
+                        "still rate limited after "
+                        f"{retries} attempts - raise --delay or lower --loops")
+                time.sleep(wait)
+                continue
+
             raise RuntimeError(f"{path} -> HTTP {r.status_code}: {r.text[:300]}")
-        return r.json()
+        raise RuntimeError("retry loop exited unexpectedly")
+
+    @staticmethod
+    def _retry_after(headers):
+        """Retry-After in seconds, from either header form."""
+        for key in ("retry-after", "Retry-After"):
+            val = headers.get(key)
+            if not val:
+                continue
+            val = str(val).strip()
+            if val.isdigit():
+                return float(val)
+            try:
+                from email.utils import parsedate_to_datetime
+                return max(0.0, parsedate_to_datetime(val).timestamp() - time.time())
+            except Exception:
+                return None
+        return None
 
     @staticmethod
     def _remediation(data, name):

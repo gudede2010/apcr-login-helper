@@ -364,23 +364,39 @@ def switch_back(pg, tries=3, nav_wait=10000):
 
 
 def enter_flow(pg, email):
-    """Sign-in page -> the security-method list. Fixed sequence."""
+    """Sign-in page -> the security-method list.
+
+    A live Okta session can skip the sign-in form entirely and drop straight on
+    the method list; handle that instead of waiting for an email field that
+    will never appear (this is what the 'method list, no banner' failures were).
+    """
     _COOKIE_CLEARED.discard(id(pg))
     pg.goto(START_URL, wait_until="domcontentloaded", timeout=60000)
-    settle(pg, 4000)
+    settle(pg, 1500)
     dismiss_cookies(pg)
 
+    try:
+        pg.wait_for_selector(
+            'input[name="identifier"], a[aria-label*="Select Email" i],'
+            ' a.js-forgot-password',
+            state="visible", timeout=25000)
+    except Exception:
+        raise RuntimeError("neither the sign-in form nor the method list appeared")
+
+    if not pg.locator(SEL_EMAIL_INPUT[0]).count():
+        log("  session already past sign-in - reusing the method list")
+        return
+
     field = pg.locator(SEL_EMAIL_INPUT[0]).first
-    field.wait_for(state="visible", timeout=25000)
     field.fill(email)
     log("  typed email")
     click_on(pg, SEL_NEXT, "Next")
-    settle(pg)
+    settle(pg, 1200)
 
     # Only some accounts land on "Verify with your password" here.
     if pg.locator(SEL_FORGOT[0]).count():
         click_on(pg, SEL_FORGOT, "Forgot password?")
-        settle(pg)
+        settle(pg, 1200)
 
 
 def submit_code(pg):
@@ -462,6 +478,13 @@ def main():
         try:
             enter_flow(pg, args.email)
             settle(pg)
+
+            reason = alert_text(pg)
+            if is_throttled(reason):
+                log(f"  !! account is locked before the run starts: {reason}")
+                log("  nothing to do but wait (usually 5-15 min); exiting")
+                error_shot(pg, "throttled")
+                return 2
 
             throttled = 0
             for i in range(1, loops + 1):
