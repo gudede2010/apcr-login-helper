@@ -116,5 +116,10 @@ away / hidden before each click).
   script waits out automatically (`wait_send_enabled`).
 - The codes are usually short-lived. Read the latest email; older codes may be
   invalidated by the newer send.
+- If College Board answers with **"Too many attempts. Try again later."** the
+  account is in an Okta lockout. The script detects that banner, saves a
+  screenshot and exits with code **2** instead of clicking on — extra clicks
+  during a lockout only lengthen it. Wait it out (usually 5–15 minutes, longer
+  after repeated trips) before running again.
 - Requires the `.venv` (Playwright installed inside it) and a GUI session for the
   headed mode; `--headless` works over SSH.

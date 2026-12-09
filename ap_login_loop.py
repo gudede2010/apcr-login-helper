@@ -59,6 +59,7 @@ SEL_CODE_INPUT = ['input[name="credentials.passcode"]',
                   'input[autocomplete="one-time-code"]']
 SEL_VERIFY_CODE = ['input[type="submit"][value="Verify"]',
                    'button:has-text("Verify")']
+SEL_ALERT = ['[role="alert"]', '.o-form-error-container', '.infobox-error']
 SEL_COOKIE = ['button:has-text("Reject Optional")',
               'button:has-text("Accept All")',
               '#onetrust-reject-all-handler',
@@ -157,6 +158,27 @@ def error_shot(pg, tag="error"):
     except Exception as e:
         log(f"  screenshot failed: {type(e).__name__}: {e}")
         return None
+
+
+def alert_text(pg):
+    """Read Okta's inline error box ('Too many attempts...', wrong code, ...)."""
+    for sel in SEL_ALERT:
+        try:
+            loc = pg.locator(sel).first
+            if loc.count() and loc.is_visible():
+                txt = (loc.inner_text() or "").strip()
+                if txt:
+                    return txt
+        except Exception:
+            continue
+    return None
+
+
+def is_throttled(reason):
+    if not reason:
+        return False
+    r = reason.lower()
+    return ("too many" in r) or ("try again later" in r) or ("locked" in r)
 
 
 def js_click(loc):
@@ -310,6 +332,16 @@ def main():
             for i in range(1, loops + 1):
                 log(f"--- attempt {i}/{loops} ---")
                 click_on(pg, SEL_SELECT_EMAIL, "Select (Email)")
+
+                reason = alert_text(pg)
+                if is_throttled(reason):
+                    log(f"  !! College Board is refusing this account: {reason}")
+                    log("  stopping now - more clicks only extend the lockout")
+                    error_shot(pg, "throttled")
+                    return 2
+                if reason:
+                    log(f"  page reports: {reason}")
+
                 # readiness, not a sleep: the Send button only exists once the
                 # email screen is actually rendered
                 pg.locator(SEL_SEND[0]).first.wait_for(state="visible", timeout=15000)
@@ -323,7 +355,14 @@ def main():
                 log(f"  >>> verification email #{sent} requested")
 
                 if not wait_code_screen(pg):   # sync on the code form appearing
-                    log("  !! code form never appeared - the send may not have registered")
+                    reason = alert_text(pg)
+                    if is_throttled(reason):
+                        log(f"  !! blocked by College Board: {reason}")
+                        log("  stopping now - more clicks only extend the lockout")
+                        error_shot(pg, "throttled")
+                        return 2
+                    log(f"  !! code form never appeared - send may not have registered"
+                        f"{f' ({reason})' if reason else ''}")
 
                 if i == loops and args.ask_code:
                     submit_code(pg)
