@@ -140,6 +140,21 @@ def freeze_layout(pg):
         pass
 
 
+def _kb_activate(loc, key="Enter"):
+    """Focus the control and activate it from the keyboard.
+
+    No coordinates, no hit-testing: an overlay or a shifted layout can't
+    swallow this, which is exactly the failure the mouse click has.
+    """
+    focused = loc.evaluate(
+        "e => { e.focus(); return document.activeElement === e"
+        " || (e.contains && e.contains(document.activeElement)); }")
+    if not focused:
+        return False
+    loc.page.keyboard.press(key)
+    return True
+
+
 def _click_element(loc, what, timeout=6000):
     """Click the element, compensating for a shifted layout.
 
@@ -147,6 +162,13 @@ def _click_element(loc, what, timeout=6000):
     down; a click computed against the pre-shift box lands in empty space. So:
     centre first, then a little lower inside the element, then the DOM node.
     """
+    try:
+        if _kb_activate(loc):
+            log(f"  activated: {what} (keyboard)")
+            return True
+    except Exception:
+        pass
+
     try:
         loc.click(timeout=timeout)
         log(f"  clicked: {what}")

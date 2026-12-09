@@ -116,12 +116,17 @@ away / hidden before each click).
   script waits out automatically (`wait_send_enabled`).
 - The codes are usually short-lived. Read the latest email; older codes may be
   invalidated by the newer send.
+- Controls are activated from the **keyboard** by default: the element is
+  focused and `Enter` is pressed, so no coordinates are involved and neither an
+  overlay nor a shifted layout can swallow the action. If the element isn't
+  focusable the script falls back to a mouse click, then to offset clicks
+  (+6/+14/+22 px, for the layout shift caused by the attempt banner), then to a
+  DOM click. Log lines say which path ran: `(keyboard)`, nothing (mouse),
+  `(offset +Npx)`, `(DOM)`.
 - If College Board shows **"Too many attempts. Try again later."** the attempt
-  banner gets injected above the method buttons and pushes them down. Clicks
-  compensate: layout transitions are frozen before each click, and a failed
-  click is retried at a lower point inside the same element (+6/+14/+22 px)
-  before falling back to a DOM click. The run continues through the banner and
-  only stops (exit **2**) after 3 rounds refused in a row — the first sighting
-  is screenshotted as `errors/<ts>-throttled.png`.
+  banner is injected above the method buttons and pushes them down. The run
+  continues through the banner and only stops (exit **2**) after 3 rounds
+  refused in a row — the first sighting is screenshotted as
+  `errors/<ts>-throttled.png`.
 - Requires the `.venv` (Playwright installed inside it) and a GUI session for the
   headed mode; `--headless` works over SSH.
