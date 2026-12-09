@@ -24,6 +24,7 @@ import argparse
 import random
 import sys
 from datetime import datetime
+from pathlib import Path
 
 try:
     from playwright.sync_api import sync_playwright
@@ -31,6 +32,7 @@ except ImportError:
     sys.exit("Playwright missing. Run:  ./.venv/bin/python -m pip install playwright")
 
 START_URL = "https://apclassroom.collegeboard.org"
+ERROR_DIR = Path(__file__).parent / "errors"
 
 PAGE_WAIT = 6000        # ms to let a screen settle before touching it
 STEP_WAIT = 300       # ms after an in-flow click
@@ -142,6 +144,19 @@ def click_on(pg, selectors, what, timeout=20000):
         except Exception as e:
             last = e
     raise RuntimeError(f"could not click '{what}': {last}")
+
+
+def error_shot(pg, tag="error"):
+    """Capture the page right before quitting, so a failure is diagnosable."""
+    try:
+        ERROR_DIR.mkdir(parents=True, exist_ok=True)
+        path = ERROR_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{tag}.png"
+        pg.screenshot(path=str(path), full_page=True)
+        log(f"  screenshot saved: {path}")
+        return path
+    except Exception as e:
+        log(f"  screenshot failed: {type(e).__name__}: {e}")
+        return None
 
 
 def js_click(loc):
@@ -330,8 +345,11 @@ def main():
                 input()
         except KeyboardInterrupt:
             log("interrupted")
+            error_shot(pg, "interrupted")
         except Exception as e:
-            log(f"ERROR: {e}")
+            log(f"ERROR: {type(e).__name__}: {e}")
+            log(f"  url at failure: {pg.url}")
+            error_shot(pg, "error")
             return 1
         finally:
             if not args.keep_open:

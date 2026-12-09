@@ -99,7 +99,10 @@ Two phases, deliberately different in style:
   inspected between rounds; it assumes the pages behave predictably once the
   flow is running.
 
-No screenshots are written. The only page-state handling left is the OneTrust
+Nothing is written to disk while the flow runs. If the script dies (exception or
+Ctrl+C) it saves one full-page screenshot to `errors/<timestamp>-error.png` and
+logs the URL it was on, so a failure can be inspected afterwards. The only other
+page-state handling left is the OneTrust
 cookie banner, which loads late and otherwise swallows clicks (it is clicked
 away / hidden before each click).
 
