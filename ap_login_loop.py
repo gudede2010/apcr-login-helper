@@ -456,7 +456,7 @@ def main():
                          "and submit it to finish signing in")
     args = ap.parse_args()
 
-    loops = max(1, min(args.loops, 10000000000000000000000))
+    loops = max(1, min(args.loops, 10))
     if loops != args.loops:
         log(f"loops clamped to {loops} to stay gentle on the server")
 
@@ -539,7 +539,7 @@ def main():
                     settle(pg)
 
                 if i < loops:
-                    d = max(0.3, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
+                    d = max(1, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
                     log(f"  waiting {d:.0f}s ...")
                     settle(pg, int(d * 1000))
 
