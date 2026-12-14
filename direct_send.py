@@ -211,7 +211,7 @@ def main():
     ap.add_argument("--jitter", type=float, default=0.2)
     args = ap.parse_args()
 
-    loops = max(1, min(args.loops, 100000000000000000000000000))
+    loops = max(1, min(args.loops, 10))
     log(f"email={args.email} loops={loops} delay={args.delay}s")
 
     f = Flow(args.email)
@@ -229,7 +229,7 @@ def main():
                 f"{info['to']} (channel={info['channel']}, "
                 f"awaiting_code={info['awaiting_code']})")
             if i < loops:
-                d = max(0.3, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
+                d = max(1, args.delay * (1 + random.uniform(-args.jitter, args.jitter)))
                 log(f"  waiting {d:.0f}s ...")
                 time.sleep(d)
         return 0
